@@ -1,0 +1,13 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createEvent, deleteEvent, listEvents, updateEvent } from "./operations";
+import { createEventInputSchema } from "./schemas";
+const token = "test-token";
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+afterEach(() => vi.restoreAllMocks());
+describe("schemas", () => { it("rejects inverted event times", () => expect(() => createEventInputSchema.parse({ calendarId: "primary", summary: "x", start: "2026-07-13T11:00:00Z", end: "2026-07-13T10:00:00Z" })).toThrow(/end must be after start/)); });
+describe("operations", () => {
+ it("lists and formats events", async () => { const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ nextPageToken: "next", items: [{ id: "e1", summary: "Demo", start: { dateTime: "2026-07-13T10:00:00Z" }, end: { dateTime: "2026-07-13T11:00:00Z" }, attendees: [{ email: "a@example.com" }] }] })); await expect(listEvents({ accessToken: token, calendarId: "primary", maxResults: 20 })).resolves.toMatchObject({ success: true, returnedCount: 1, nextPageToken: "next", events: [{ id: "e1", summary: "Demo", attendees: ["a@example.com"] }] }); expect(String(fetchMock.mock.calls[0]?.[0])).toContain("singleEvents=true"); });
+ it("creates an event with correct body", async () => { const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ id: "e2", summary: "Planning" })); await createEvent({ accessToken: token, calendarId: "primary", summary: "Planning", start: "2026-07-13T10:00:00Z", end: "2026-07-13T11:00:00Z", attendees: ["a@example.com"] }); expect(JSON.parse(String(f.mock.calls[0]?.[1]?.body))).toMatchObject({ summary: "Planning", attendees: [{ email: "a@example.com" }] }); });
+ it("updates using encoded identifiers", async () => { const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ id: "e/3", summary: "Updated" })); await updateEvent({ accessToken: token, calendarId: "team/a", eventId: "e/3", summary: "Updated", start: "2026-07-13T10:00:00Z", end: "2026-07-13T11:00:00Z" }); expect(String(f.mock.calls[0]?.[0])).toContain("team%2Fa/events/e%2F3"); expect(f.mock.calls[0]?.[1]?.method).toBe("PUT"); });
+ it("deletes and handles API errors", async () => { vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(json({ error: { message: "denied" } }, 403)); await expect(deleteEvent({ accessToken: token, calendarId: "primary", eventId: "e4", sendUpdates: "none" })).resolves.toEqual({ success: true, eventId: "e4", deleted: true }); await expect(listEvents({ accessToken: token, calendarId: "primary", maxResults: 20 })).rejects.toThrow(/denied/); });
+});
